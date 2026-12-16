@@ -123,6 +123,13 @@ A `prata_pedidos` ganhou 3 colunas calculadas:
 Resultado (igual em SQL e Python): **99.441** pedidos, **96.476** com entrega e **6.535** atrasados (6,8%).
 SQL em [`sql/prata/10_prata_pedidos.sql`](sql/prata/10_prata_pedidos.sql).
 
+Na revisão desta aula apareceram dois erros comuns, e as soluções ficaram anotadas no notebook:
+
+| Erro | Causa | Solução |
+|---|---|---|
+| `database is locked` | o DB Browser segurava o banco depois de um `CREATE TABLE` | gravar (Ctrl+S) e fechar o DB Browser antes de usar o Python |
+| `KeyError` | a variável ainda tinha os nomes antigos, porque a célula anterior falhou | rodar as células do notebook na ordem, de cima para baixo |
+
 ## Estrutura
 
 ```text

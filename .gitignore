@@ -5,3 +5,4 @@ __pycache__/
 .env
 *.db
 .ipynb_checkpoints/
+*.log

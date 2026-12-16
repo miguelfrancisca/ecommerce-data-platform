@@ -18,7 +18,7 @@ CSV ──► 🥉 bronze ──► 🥈 prata ──► 🥇 ouro (star schema)
 | Camada | O que guarda | Status |
 |---|---|---|
 | 🥉 **Bronze** | Os 9 CSVs, gravados no banco **sem nenhuma mudança** | ✅ Pronta |
-| 🥈 **Prata** | Dados limpos e validados (tipos, nulos, duplicados) | 🔜 Próxima |
+| 🥈 **Prata** | Dados limpos e validados (tipos, nulos, duplicados) | 🔨 Em andamento |
 | 🥇 **Ouro** | Modelagem dimensional (Kimball): tabela fato e dimensões | ⏳ |
 | 📊 **Dashboard** | Power BI com as perguntas de negócio | ⏳ |
 
@@ -69,6 +69,60 @@ As contagens foram **validadas por dois caminhos**: no Python e no SQL (`UNION A
 
 A conferência em SQL está em [`sql/bronze/07_conferir_bronze.sql`](sql/bronze/07_conferir_bronze.sql).
 
+### Carga à prova de erros: `try/except` e log
+
+Se um arquivo faltar, a carga **não para**: o `try/except FileNotFoundError` avisa e segue para o próximo.
+
+Tudo fica anotado num arquivo de log (`carga_bronze.log`), com data, hora, nível e mensagem:
+
+```text
+2026-12-16 09:47:12,358 | INFO  | bronze_orders: 99441 linhas gravadas, confere com o arquivo
+2026-12-16 09:47:12,358 | ERROR | arquivo_que_nao_existe: arquivo não encontrado
+```
+
+Depois de gravar cada tabela, o código pergunta ao banco quantas linhas ele tem (`SELECT COUNT(*)`) e compara com o arquivo. A validação por dois caminhos ficou **automática**.
+
+### Camada prata: clientes e produtos
+
+A prata cria tabelas **novas** (prefixo `prata_`) com os dados consertados. A bronze continua intacta.
+
+Roteiro usado para limpar cada tabela:
+
+1. Os nomes das colunas são claros?
+2. Os tipos estão certos?
+3. Tem nulos?
+4. Tem espaços ou maiúsculas bagunçados?
+5. Tem duplicados?
+6. Tem valores impossíveis?
+
+O que foi encontrado e consertado:
+
+| Problema | Onde | Solução (SQL / Python) |
+|---|---|---|
+| CEP perdeu o zero da frente (`09790` virou `9790`), em **23.995** clientes | `customers` | `printf('%05d', cep)` / `.astype(str).str.zfill(5)` |
+| Erro de digitação no arquivo original: `lenght` em vez de `length` | `products` | colunas renomeadas para português |
+| **610** produtos sem categoria | `products` | `COALESCE(categoria, 'sem_categoria')` / `.fillna("sem_categoria")` |
+| Espaços e maiúsculas nas cidades | `customers` | conferido: **0** casos, não precisou mexer |
+| Produtos duplicados | `products` | conferido: **0** casos |
+
+A mesma limpeza foi feita em SQL e em Python, e as tabelas ficaram **idênticas** (`.equals()` = `True`).
+SQL em [`sql/prata/09_prata_clientes_produtos.sql`](sql/prata/09_prata_clientes_produtos.sql).
+
+### Camada prata: pedidos e datas
+
+No SQLite a data é guardada como **texto** no formato ISO (`2017-10-02 10:56:33`), que ordena certo. No Pandas, ela vira data de verdade com `pd.to_datetime`.
+
+A `prata_pedidos` ganhou 3 colunas calculadas:
+
+| Coluna | O que é | SQLite | Python |
+|---|---|---|---|
+| `ano_mes` | mês da compra | `strftime('%Y-%m', data)` | `.dt.strftime("%Y-%m")` |
+| `dias_entrega` | dias entre a compra e a entrega | `julianday(entrega) - julianday(compra)` | `(entrega - compra).dt.days` |
+| `atrasou` | 1 = chegou depois do prometido | `CASE WHEN ... THEN 1 ELSE 0 END` | `entrega.dt.normalize() > prevista` |
+
+Resultado (igual em SQL e Python): **99.441** pedidos, **96.476** com entrega e **6.535** atrasados (6,8%).
+SQL em [`sql/prata/10_prata_pedidos.sql`](sql/prata/10_prata_pedidos.sql).
+
 ## Estrutura
 
 ```text
@@ -79,7 +133,8 @@ ecommerce-data-platform/
 │   └── data-dictionary.md   # dicionário de dados
 ├── sql/
 │   ├── exploration/         # consultas de exploração
-│   └── bronze/              # conferência da camada bronze
+│   ├── bronze/              # conferência da camada bronze
+│   └── prata/               # limpeza da camada prata
 ├── src/
 │   └── profile_raw.py       # perfil rápido dos CSVs
 ├── exploracao.ipynb         # notebook com o passo a passo e os resumos
@@ -93,13 +148,13 @@ O banco `ecommerce.db` não vai para o GitHub (está no `.gitignore`). Ele pode 
 1. Baixe o dataset no [Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) e coloque os 9 CSVs em `data/raw/`.
 2. Instale o Pandas e o Jupyter: `pip install pandas jupyter`.
 3. Abra o `exploracao.ipynb` e rode as células em ordem. A camada bronze é criada no arquivo `ecommerce.db`.
-4. Para conferir em SQL, abra o `ecommerce.db` no DB Browser for SQLite e rode `sql/bronze/07_conferir_bronze.sql`.
+4. Para conferir em SQL, abra o `ecommerce.db` no DB Browser for SQLite e rode os arquivos da pasta `sql/` em ordem (`07`, `09`, `10`...).
 
 ## Próximos passos
 
-- [ ] Tratar erros na carga com `try/except` e gravar um log
-- [ ] Camada prata: limpar clientes, produtos, pedidos e datas
-- [ ] Testes de qualidade de dados
+- [x] Tratar erros na carga com `try/except` e gravar um log
+- [x] Camada prata: limpar clientes, produtos, pedidos e datas
+- [ ] Testes de qualidade de dados ← *em andamento*
 - [ ] Modelagem dimensional (Kimball): `fato_vendas`, `dim_cliente`, `dim_produto`, `dim_vendedor`
 - [ ] Camada ouro: vendas por mês, produtos mais vendidos, clientes recorrentes, atrasos nas entregas
 - [ ] Dashboard no Power BI

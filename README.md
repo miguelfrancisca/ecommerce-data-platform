@@ -130,6 +130,35 @@ Na revisão desta aula apareceram dois erros comuns, e as soluções ficaram ano
 | `database is locked` | o DB Browser segurava o banco depois de um `CREATE TABLE` | gravar (Ctrl+S) e fechar o DB Browser antes de usar o Python |
 | `KeyError` | a variável ainda tinha os nomes antigos, porque a célula anterior falhou | rodar as células do notebook na ordem, de cima para baixo |
 
+### Qualidade de dados
+
+Antes de um número chegar num relatório, ele é testado. Para cada problema encontrado decidimos uma de três coisas, **sem apagar o dado**:
+
+- **aceitar**: parece estranho, mas tem explicação de negócio;
+- **consertar**: sabemos o valor certo (como o zero do CEP);
+- **marcar e avisar**: é erro de verdade, e o time de negócio precisa resolver.
+
+| Verificação | Encontrados | Explicação | Erros de verdade |
+|---|---|---|---|
+| Pedidos sem nenhum item (`LEFT JOIN ... IS NULL`) | 775 | 603 indisponíveis e 164 cancelados: ninguém comprou nada | 8 |
+| Pagamento de R$ 0 | 9 | 6 pagos com voucher (o cupom cobriu tudo) | 3 (`not_defined`) |
+| Cartão com zero parcelas | 2 | nenhuma | 2 |
+| Produto com peso 0 g | 4 | nenhuma (o frete depende do peso) | 4 |
+| Envio antes da compra | 166 | 164 com só horas de diferença: relógio de sistemas diferentes | 2 |
+| Entrega antes do envio | 23 | nenhuma | 23 |
+| Status contradiz a entrega | 14 | nenhuma | 8 entregues sem data, 6 cancelados com entrega |
+| Pedidos sem data de entrega | 2.965 | estão a caminho, cancelados, indisponíveis ou em preparo | 8 (os mesmos `delivered`) |
+
+O que aprendi:
+
+- **Quase todo dado esquisito tem explicação.** Por isso investigamos o motivo (normalmente pelo `status`) antes de decidir.
+- **Vazio nem sempre é erro.** Os nulos crescem a cada etapa (aprovação 160, envio 1.783, entrega 2.965), porque o pedido que para no caminho fica sem as datas seguintes. Um vazio só é erro quando o status diz que a etapa já aconteceu.
+- **Tolerância:** não exigimos perfeição. Até 1 dia de diferença de relógio é aceito.
+- **Validação cruzada:** o SQL e o Python (`merge(..., indicator=True)`) deram os mesmos 775 pedidos sem itens.
+
+Os **testes automáticos** rodam as 8 regras de uma vez e anotam o resultado em `qualidade.log`: `INFO` quando passa e `WARNING` quando falha. Resultado hoje: 1 passou (nenhum pagamento negativo) e 7 falharam. Uma falha não é um defeito do teste: o teste fez o trabalho dele, que é avisar.
+SQL em [`sql/qualidade/11_qualidade_dados.sql`](sql/qualidade/11_qualidade_dados.sql) e testes em [`src/testes_qualidade.py`](src/testes_qualidade.py).
+
 ## Estrutura
 
 ```text
@@ -141,9 +170,11 @@ ecommerce-data-platform/
 ├── sql/
 │   ├── exploration/         # consultas de exploração
 │   ├── bronze/              # conferência da camada bronze
-│   └── prata/               # limpeza da camada prata
+│   ├── prata/               # limpeza da camada prata
+│   └── qualidade/           # verificações de qualidade de dados
 ├── src/
-│   └── profile_raw.py       # perfil rápido dos CSVs
+│   ├── profile_raw.py       # perfil rápido dos CSVs
+│   └── testes_qualidade.py  # testes automáticos de qualidade
 ├── exploracao.ipynb         # notebook com o passo a passo e os resumos
 └── README.md
 ```
@@ -155,14 +186,15 @@ O banco `ecommerce.db` não vai para o GitHub (está no `.gitignore`). Ele pode 
 1. Baixe o dataset no [Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) e coloque os 9 CSVs em `data/raw/`.
 2. Instale o Pandas e o Jupyter: `pip install pandas jupyter`.
 3. Abra o `exploracao.ipynb` e rode as células em ordem. A camada bronze é criada no arquivo `ecommerce.db`.
-4. Para conferir em SQL, abra o `ecommerce.db` no DB Browser for SQLite e rode os arquivos da pasta `sql/` em ordem (`07`, `09`, `10`...).
+4. Para conferir em SQL, abra o `ecommerce.db` no DB Browser for SQLite e rode os arquivos da pasta `sql/` em ordem (`07`, `09`, `10`, `11`...).
+5. Para rodar os testes de qualidade: `python src/testes_qualidade.py` (o resultado fica em `qualidade.log`).
 
 ## Próximos passos
 
 - [x] Tratar erros na carga com `try/except` e gravar um log
 - [x] Camada prata: limpar clientes, produtos, pedidos e datas
-- [ ] Testes de qualidade de dados ← *em andamento*
-- [ ] Modelagem dimensional (Kimball): `fato_vendas`, `dim_cliente`, `dim_produto`, `dim_vendedor`
+- [x] Testes de qualidade de dados
+- [ ] Modelagem dimensional (Kimball): `fato_vendas`, `dim_cliente`, `dim_produto`, `dim_vendedor` ← *próxima aula*
 - [ ] Camada ouro: vendas por mês, produtos mais vendidos, clientes recorrentes, atrasos nas entregas
 - [ ] Dashboard no Power BI
 

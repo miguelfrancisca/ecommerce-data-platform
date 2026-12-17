@@ -159,6 +159,48 @@ O que aprendi:
 Os **testes automáticos** rodam as 8 regras de uma vez e anotam o resultado em `qualidade.log`: `INFO` quando passa e `WARNING` quando falha. Resultado hoje: 1 passou (nenhum pagamento negativo) e 7 falharam. Uma falha não é um defeito do teste: o teste fez o trabalho dele, que é avisar.
 SQL em [`sql/qualidade/11_qualidade_dados.sql`](sql/qualidade/11_qualidade_dados.sql) e testes em [`src/testes_qualidade.py`](src/testes_qualidade.py).
 
+### Modelagem dimensional (Kimball): star schema
+
+As tabelas limpas foram organizadas para **análise**, no modelo estrela do Ralph Kimball. No meio fica a **fato**, com os números de cada venda. Nas pontas ficam as **dimensões**, com as descrições: quem, o quê, quando e onde.
+
+```text
+                 dim_cliente
+               (96.096 pessoas)
+                      │
+dim_produto ──── fato_vendas ──── dim_vendedor
+ (32.951)       (112.650 itens)      (3.095)
+                      │
+                  dim_data
+                 (634 dias)
+```
+
+| Tabela | 1 linha = | Linhas | Como foi feita |
+|---|---|---:|---|
+| `fato_vendas` | 1 item vendido | 112.650 | itens + pedidos + clientes; medidas `preco`, `frete`, `valor_total` |
+| `dim_cliente` | 1 pessoa real | 96.096 | endereço da compra mais recente (`ROW_NUMBER`) |
+| `dim_produto` | 1 produto | 32.951 | colunas da `prata_produtos` |
+| `dim_vendedor` | 1 vendedor | 3.095 | da bronze, com o zero do CEP devolvido em 1.027 vendedores |
+| `dim_data` | 1 dia com compra | 634 | ano, mês, trimestre, dia da semana e fim de semana |
+
+Decisões e regras:
+
+- **Grão:** 1 item, e não 1 pedido. É o menor detalhe possível, e por isso dá para saber qual produto e qual vendedor de cada venda.
+- **Cada chave aparece uma vez só** numa dimensão. Se não, o `JOIN` duplica a venda. Todas as dimensões foram conferidas com `COUNT(*) = COUNT(DISTINCT chave)`.
+- **Endereço do cliente (SCD Tipo 1):** 252 pessoas mudaram de endereço entre compras. A `dim_cliente` guarda só o endereço mais recente. Isso é aceitável, porque são 0,26% dos clientes, mas uma venda antiga pode aparecer no estado novo. Guardar o histórico (Tipo 2) fica para depois.
+- **Script idempotente:** cada tabela começa com `DROP TABLE IF EXISTS`. Rodar 1 ou 10 vezes dá o mesmo resultado.
+
+Resultado: **R$ 13,59 milhões** em produtos e **R$ 2,25 milhões** de frete. Para responder uma pergunta, basta juntar a fato com a dimensão que ela precisa. Vendas por estado, igual em SQL e em Pandas (`merge` + `groupby` + `agg`):
+
+| Estado | Pedidos | Vendido | % |
+|---|---:|---:|---:|
+| SP | 41.381 | R$ 5.205.024,43 | 38,3% |
+| RJ | 12.763 | R$ 1.823.953,48 | 13,4% |
+| MG | 11.541 | R$ 1.585.069,01 | 11,7% |
+| RS | 5.432 | R$ 750.384,02 | 5,5% |
+| PR | 4.996 | R$ 682.128,89 | 5,0% |
+
+SQL em [`sql/modelagem/12_star_schema.sql`](sql/modelagem/12_star_schema.sql).
+
 ## Estrutura
 
 ```text
@@ -171,6 +213,7 @@ ecommerce-data-platform/
 │   ├── exploration/         # consultas de exploração
 │   ├── bronze/              # conferência da camada bronze
 │   ├── prata/               # limpeza da camada prata
+│   ├── modelagem/           # star schema (fato e dimensões)
 │   └── qualidade/           # verificações de qualidade de dados
 ├── src/
 │   ├── profile_raw.py       # perfil rápido dos CSVs
@@ -186,7 +229,7 @@ O banco `ecommerce.db` não vai para o GitHub (está no `.gitignore`). Ele pode 
 1. Baixe o dataset no [Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) e coloque os 9 CSVs em `data/raw/`.
 2. Instale o Pandas e o Jupyter: `pip install pandas jupyter`.
 3. Abra o `exploracao.ipynb` e rode as células em ordem. A camada bronze é criada no arquivo `ecommerce.db`.
-4. Para conferir em SQL, abra o `ecommerce.db` no DB Browser for SQLite e rode os arquivos da pasta `sql/` em ordem (`07`, `09`, `10`, `11`...).
+4. Para conferir em SQL, abra o `ecommerce.db` no DB Browser for SQLite e rode os arquivos da pasta `sql/` em ordem (`07`, `09`, `10`, `11`, `12`...).
 5. Para rodar os testes de qualidade: `python src/testes_qualidade.py` (o resultado fica em `qualidade.log`).
 
 ## Próximos passos
@@ -194,8 +237,8 @@ O banco `ecommerce.db` não vai para o GitHub (está no `.gitignore`). Ele pode 
 - [x] Tratar erros na carga com `try/except` e gravar um log
 - [x] Camada prata: limpar clientes, produtos, pedidos e datas
 - [x] Testes de qualidade de dados
-- [ ] Modelagem dimensional (Kimball): `fato_vendas`, `dim_cliente`, `dim_produto`, `dim_vendedor` ← *próxima aula*
-- [ ] Camada ouro: vendas por mês, produtos mais vendidos, clientes recorrentes, atrasos nas entregas
+- [x] Modelagem dimensional (Kimball): `fato_vendas`, `dim_cliente`, `dim_produto`, `dim_vendedor`, `dim_data`
+- [ ] Camada ouro: vendas por mês, produtos mais vendidos, clientes recorrentes, atrasos nas entregas ← *próxima aula*
 - [ ] Dashboard no Power BI
 
 ## Tecnologias
